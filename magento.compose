@@ -1,0 +1,77 @@
+services:
+  app:
+    image: markoshust/magento-nginx:1.24-0
+    ports:
+      - "8080:8000"
+      - "8443:8443"
+    volumes: &appvolumes
+      - ~/.composer:/var/www/.composer:cached
+      - ~/.ssh/id_rsa:/var/www/.ssh/id_rsa:cached
+      - ~/.ssh/known_hosts:/var/www/.ssh/known_hosts:cached
+      - appdata:/var/www/html
+      - sockdata:/sock
+      - ssldata:/etc/nginx/certs
+
+  phpfpm:
+    image: markoshust/magento-php:8.3-fpm-4
+    volumes: *appvolumes
+    environment:
+      BLACKFIRE_CLIENT_ID: ""
+      BLACKFIRE_CLIENT_TOKEN: ""
+      COMPOSER_DISABLE_XDEBUG_WARN: "1"
+      PHP_CS_FIXER_IGNORE_ENV: "1"
+      PUPPETEER_SKIP_CHROMIUM_DOWNLOAD: "true"
+
+  db:
+    image: mariadb:11.4
+    command: --max_allowed_packet=64M --optimizer_use_condition_selectivity=1 --optimizer_switch="rowid_filter=off" --log_bin_trust_function_creators=1
+    environment:
+      MYSQL_HOST: db
+      MYSQL_ROOT_PASSWORD: magento
+      MYSQL_DATABASE: magento
+      MYSQL_USER: magento
+      MYSQL_PASSWORD: magento
+      MYSQL_INTEGRATION_ROOT_PASSWORD: magento
+      MYSQL_INTEGRATION_DATABASE: magento_integration_tests
+      MYSQL_INTEGRATION_USER: magento
+      MYSQL_INTEGRATION_PASSWORD: magento
+      MYSQL_INTEGRATION_HOST: db
+    volumes:
+      - dbdata:/var/lib/mysql
+
+  redis:
+    image: valkey/valkey:8.1-alpine
+
+  opensearch:
+    image: markoshust/magento-opensearch:2.12-0
+    environment:
+      OPENSEARCH_HOST: opensearch
+      OPENSEARCH_PORT: "9200"
+      DISABLE_SECURITY_PLUGIN: "true"
+      discovery.type: single-node
+      cluster.routing.allocation.disk.threshold_enabled: "false"
+      index.blocks.read_only_allow_delete: ""
+
+  rabbitmq:
+    image: markoshust/magento-rabbitmq:4.1-0
+    volumes:
+      - rabbitmqdata:/var/lib/rabbitmq
+    environment:
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: "5672"
+      RABBITMQ_MANAGEMENT_PORT: "15672"
+      RABBITMQ_DEFAULT_USER: magento
+      RABBITMQ_DEFAULT_PASS: magento
+      RABBITMQ_DEFAULT_VHOST: "/"
+
+  mailcatcher:
+    image: sj26/mailcatcher:v0.10.0
+    ports:
+      - "1080:1080"
+
+volumes:
+  appdata:
+  dbdata:
+  rabbitmqdata:
+  sockdata:
+  ssldata:
