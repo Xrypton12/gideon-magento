@@ -1,1 +1,7 @@
 src/
+
+# Secrets (never commit). `..env` here is a Composer auth fragment, not dotenv.
+..env
+.env
+.env.*
+!.env.example
