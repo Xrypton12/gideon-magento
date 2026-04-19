@@ -1,34 +1,73 @@
-# Standalone stack for Magento Open Source / Adobe Commerce 2.4.8-p4 (Adobe system requirements).
-# Sources for inlined env (not loaded at runtime): env/db.env, env/rabbitmq.env, env/opensearch.env,
-# env/phpfpm.env, env/magento.env, env/redis.env.
-# Omitted (no matching services here): env/elasticsearch.env, env/blackfire.env, env/cloudflare.env.
+# =============================================================================
+# Magento 2.4.8-p4 — Docker Compose (uitleg voor wie weinig met Docker werkt)
+# =============================================================================
 #
-# Adobe lists nginx 1.28 for 2.4.8-p4; latest markoshust/magento-nginx on Docker Hub is 1.24.x (1.24-1 used below).
-# OpenSearch: opensearchproject/opensearch:3.6.0 (Adobe-tested OpenSearch 3 line).
-# Run: docker compose -f compose.magento-2.4.8-p4.yaml up -d
-# Storefront: https://localhost:8080 or https://localhost:8443 (TLS). http://localhost:8090 redirects to https://…:8080/
-# Do not use https://localhost:8090 (that port is HTTP only) or https://localhost (port 443 is not mapped).
-# Empty appdata: service initappdata drops stub nginx.conf so you see a plain-text install hint instead of 403.
-# Install Magento (requires ~/.composer/auth.json for repo.magento.com):
-#   docker compose -f compose.magento-2.4.8-p4.yaml --profile install run --rm magento-install
+# Wat is dit?
+#   Docker draait applicaties in geïsoleerde "containers" (mini-servers met één taak).
+#   Dit bestand is een Docker Compose-file: het beschrijft welke containers samen
+#   horen (database, webserver, PHP, enz.) en hoe ze elkaar vinden.
 #
-# Composer: markoshust/magento-php:8.4-fpm-0 upstream Dockerfile pins Composer 2.8.6; Adobe 2.4.8-p4
-# requires Composer 2.9.3+. After first up: docker compose -f compose.magento-2.4.8-p4.yaml exec phpfpm composer self-update --2.9.4
+# Basiscommando's (in de map waar dit bestand staat):
+#   docker compose -f compose.magento-2.4.8-p4.yaml up -d     Start alles op de achtergrond (-d).
+#   docker compose -f compose.magento-2.4.8-p4.yaml down    Stop en verwijder containers (data in volumes blijft).
+#   docker compose -f compose.magento-2.4.8-p4.yaml down -v  Zelfde + verwijder named volumes (lege DB / lege Magento-code).
+#   docker compose -f compose.magento-2.4.8-p4.yaml logs -f magento-bootstrap  Bekijk installatielogs.
+#
+# "Services" hieronder = elk een container (of een eenmalige job zoals init/bootstrap).
+# "Volumes" onderaan = benoemde schijven die Docker beheert; data blijft bestaan tussen herstarts,
+#   tot je `down -v` doet.
+# "ports: "8080:8899"" = poort 8080 op jouw PC (host) wordt gekoppeld aan poort 8899 in de container.
+# "volumes" bij een service:
+#   - "naam:/pad"        = named volume (Docker bewaart data).
+#   - "./lokaal:/pad"    = bind mount (een map of bestand van jouw PC staat in de container; wijzigingen zijn direct zichtbaar).
+# "depends_on" + "condition:" = wacht tot een andere service klaar/gezond is voordat deze start.
+# "healthcheck" = Docker test periodiek of de service echt klaar is (database accepteert verbindingen, enz.).
+# "image:" = welk kant-en-klaar container-image van Docker Hub (of elders) gebruikt wordt.
+# "restart: unless-stopped" = na een reboot van Docker/PC start de container weer (behalve als jij hem gestopt hebt).
+#
+# Composer / marketplace-auth (Magento + Amasty, Swissup, …):
+#   De regel ~/.composer:/var/www/.composer mount jouw Windows-map C:\Users\<jij>\.composer in de container.
+#   Zet daar auth.json met je keys (niet in Git committen).
+#
+# Magento-installatie:
+#   Eerste start: service "magento-bootstrap" installeert Magento (kan lang duren). Daarna blijft env.php bestaan
+#   en slaat bootstrap zichzelf over. Zie ook docker/magento-248-p4/install.sh.
+#   Repo composer.json wordt gemount als /scripts/project-composer.json → composer update installeert alle packages.
+#   config.php wordt na setup:install toegepast voor module aan/uit.
+#
+# URLs (na succesvolle install):
+#   Storefront HTTPS: https://localhost:8080 of https://magento.test:8080
+#   HTTP (redirect):  http://localhost:8090
+#   Mail (dev):       http://localhost:1080  (MailCatcher)
+#   Database UI:      http://localhost:8081  (phpMyAdmin; server "db", zelfde wachtwoord als MYSQL_* hieronder)
+#
+# Handmatig installer opnieuw draaien (als env.php nog niet bestaat of na schone volumes):
+#   docker compose -f compose.magento-2.4.8-p4.yaml run --rm magento-bootstrap
+#
+# Technische notities (Adobe / stack):
+#   Adobe noemt nginx 1.28 voor 2.4.8-p4; markoshust/magento-nginx hier is 1.24.x.
+#   OpenSearch 3.6.0 — Adobe-geteste 3.x-lijn voor zoeken.
+#   Env-bestanden env/*.env worden in dit bestand niet automatisch ingeladen; variabelen staan hieronder inlined.
+#
+# Composer in de PHP-image kan ouder zijn; install.sh doet composer self-update vóór create-project/update.
 
+# Compose-projectnaam (prefix voor containernamen op je machine, bijv. magento-248-p4-db-1).
 name: magento-248-p4
 
+# Herbruikbare healthcheck-instellingen (YAML-anchor). Healthchecks laten andere services wachten tot bv. de DB "gezond" is.
 x-healthcheck-defaults: &healthcheck-defaults
   interval: 5s
   timeout: 5s
   retries: 6
 
+# Zelfde, maar met start_period: geeft traag opstartende services even respijt vóór de eerste check faalt.
 x-healthcheck-slow-start: &healthcheck-slow-start
   interval: 5s
   timeout: 5s
   retries: 6
   start_period: 5s
 
-# Shared by phpfpm and magento-install (matches inlined env/*.env + setup-install expectations).
+# Gedeelde omgevingsvariabelen voor PHP-containers (bootstrap + phpfpm). Magento setup:install en runtime lezen deze waarden.
 x-magento-php-env: &magento_php_env
   BLACKFIRE_CLIENT_ID: ""
   BLACKFIRE_CLIENT_TOKEN: ""
@@ -37,7 +76,7 @@ x-magento-php-env: &magento_php_env
   PUPPETEER_SKIP_CHROMIUM_DOWNLOAD: "true"
   MAGENTO_BASE_URL: "http://magento.test:8090/"
   MAGENTO_BASE_URL_SECURE: "https://magento.test:8080/"
-  MAGENTO_ADMIN_EMAIL: "john.smith@gmail.com"
+  MAGENTO_ADMIN_EMAIL: "admin@example.com"
   MAGENTO_ADMIN_FIRST_NAME: "john"
   MAGENTO_ADMIN_LAST_NAME: "smith"
   MAGENTO_ADMIN_USER: "john.smith"
@@ -73,7 +112,11 @@ x-magento-php-env: &magento_php_env
   ES_PORT: "9200"
 
 services:
-  # Seeds appdata with stub nginx.conf when Magento is not installed (avoids opaque 403 on empty volume).
+  # ---------------------------------------------------------------------------
+  # initappdata — eenmalige "opruim"voorbereiding op de lege Magento-schijf
+  # ---------------------------------------------------------------------------
+  # Draait BusyBox (minuscule shell), plaatst een tijdelijke nginx.conf als Magento nog niet geïnstalleerd is,
+  # zodat nginx niet meteen een onduidelijke fout geeft op een lege volume.
   initappdata:
     image: busybox:1.36
     restart: "no"
@@ -89,12 +132,61 @@ services:
         cp /stub-nginx.conf /mnt/nginx.conf
         chown 1000:1000 /mnt/nginx.conf 2>/dev/null || true
 
+  # ---------------------------------------------------------------------------
+  # magento-bootstrap — eenmalige installatie (Composer + setup:install)
+  # ---------------------------------------------------------------------------
+  # Voert install.sh uit: Magento downloaden/updaten, extensions via composer.json, daarna bin/magento setup:install.
+  # restart: "no" = na afloop stopt de container; bij `compose up` wordt hij opnieuw gestart als hij nog niet "klaar" was.
+  # user 0:0 = draait als root zodat chown/composer in het script kunnen; daarna schakelt het script naar user "app" waar nodig.
+  # depends_on: wacht tot database, Redis, OpenSearch en RabbitMQ gezond zijn — anders faalt de Magento-installatie.
+  magento-bootstrap:
+    image: markoshust/magento-php:8.4-fpm-0
+    user: "0:0"
+    restart: "no"
+    working_dir: /var/www/html
+    volumes:
+      # Jouw PC: globale Composer-config (auth.json voor repo.magento.com, Amasty, Swissup, …).
+      - ~/.composer:/var/www/.composer:cached
+      # Optioneel: private Git-repos tijdens composer install (veel teams hebben dit niet nodig).
+      - ~/.ssh/id_rsa:/var/www/.ssh/id_rsa:cached
+      - ~/.ssh/known_hosts:/var/www/.ssh/known_hosts:cached
+      # Magento-code + generated + pub: gedeelde schijf met phpfpm en nginx ("appdata").
+      - appdata:/var/www/html
+      # UNIX-socket tussen nginx en PHP-FPM (gedeeld met app + phpfpm).
+      - sockdata:/sock
+      # TLS-certificaten voor HTTPS in nginx.
+      - ssldata:/etc/nginx/certs
+      # Installscripts en projectbestanden van deze Git-repo (alleen-lezen in de container).
+      - ./docker/magento-248-p4/install.sh:/scripts/install.sh:ro
+      - ./docker/magento-248-p4/install-third-party.sh:/scripts/install-third-party.sh:ro
+      - ./composer.json:/scripts/project-composer.json:ro
+      - ./config.php:/scripts/store-config.php:ro
+    environment:
+      <<: *magento_php_env
+    depends_on:
+      initappdata:
+        condition: service_completed_successfully
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      opensearch:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    command: ["bash", "/scripts/install.sh"]
+
+  # ---------------------------------------------------------------------------
+  # app — nginx (webserver / TLS-terminatie)
+  # ---------------------------------------------------------------------------
+  # Ontvangt HTTP(S)-verzoeken van je browser en geeft ze door aan PHP-FPM via de socket in sockdata.
+  # Zelfde appdata-volume als PHP: iedereen ziet dezelfde Magento-bestanden.
   app:
     image: markoshust/magento-nginx:1.24-1
     ports:
-      # 8090 -> nginx:8000 (HTTP only; redirects to https://<host>:8080/)
+      # 8090 op je PC → poort 8000 in nginx (HTTP; redirect naar HTTPS op 8080).
       - "8090:8000"
-      # 8080 -> nginx:8899 (HTTPS; avoids ERR_SSL_PROTOCOL_ERROR when browsers use https://localhost:8080)
+      # 8080 op je PC → poort 8899 in nginx (HTTPS storefront).
       - "8080:8899"
       - "8443:8443"
     volumes:
@@ -114,6 +206,11 @@ services:
       phpfpm:
         condition: service_started
 
+  # ---------------------------------------------------------------------------
+  # phpfpm — PHP-FPM (voert Magento uit: API, admin, storefront-backend)
+  # ---------------------------------------------------------------------------
+  # Luistert op een socket (niet direct op een host-poort); alleen nginx praat er normaal mee.
+  # Wacht tot magento-bootstrap succesvol is afgerond (Magento geïnstalleerd).
   phpfpm:
     image: markoshust/magento-php:8.4-fpm-0
     volumes: &appvolumes
@@ -126,6 +223,8 @@ services:
     depends_on:
       initappdata:
         condition: service_completed_successfully
+      magento-bootstrap:
+        condition: service_completed_successfully
       db:
         condition: service_healthy
       redis:
@@ -137,6 +236,11 @@ services:
     environment:
       <<: *magento_php_env
 
+  # ---------------------------------------------------------------------------
+  # db — MariaDB (Magento-database)
+  # ---------------------------------------------------------------------------
+  # Hostnaam binnen het Compose-netwerk is de servicenaam: "db" (zo staat het in MYSQL_HOST hierboven).
+  # Poort 3306 naar buiten: handig voor GUI-tools op je PC; in productie vaak dichtzetten.
   db:
     image: mariadb:11.4
     command:
@@ -163,6 +267,10 @@ services:
       test: "mysqladmin ping -h localhost -u root -pmagento || mariadb-admin ping -h localhost -u root -pmagento"
       <<: *healthcheck-defaults
 
+  # ---------------------------------------------------------------------------
+  # redis — Valkey (Redis-compatibel: cache + sessies voor Magento)
+  # ---------------------------------------------------------------------------
+  # Servicenaam "redis" is de host waarnaar PHP verbindt (REDIS_* variabelen).
   redis:
     image: valkey/valkey:8.1-alpine
     ports:
@@ -171,6 +279,10 @@ services:
       test: "valkey-cli ping || exit 1"
       <<: *healthcheck-slow-start
 
+  # ---------------------------------------------------------------------------
+  # opensearch — zoekmachine voor catalogus (Magento gebruikt ES_HOST / OPENSEARCH_*)
+  # ---------------------------------------------------------------------------
+  # ulimits: geheugen/file descriptors voor stabiel gedrag op desktop.
   opensearch:
     image: opensearchproject/opensearch:3.6.0
     ports:
@@ -192,6 +304,10 @@ services:
       test: "curl --silent --fail http://127.0.0.1:9200/_cluster/health?wait_for_status=yellow&timeout=5s >/dev/null || exit 1"
       <<: *healthcheck-slow-start
 
+  # ---------------------------------------------------------------------------
+  # rabbitmq — message queue (asynchrone Magento-taken)
+  # ---------------------------------------------------------------------------
+  # Poort 15672 = beheer-UI (browser); 5672 = AMQP voor Magento.
   rabbitmq:
     image: markoshust/magento-rabbitmq:4.1-0
     ports:
@@ -207,6 +323,9 @@ services:
       test: "rabbitmq-diagnostics -q ping"
       <<: *healthcheck-slow-start
 
+  # ---------------------------------------------------------------------------
+  # mailcatcher — vangt uitgaande e-mail van Magento af (alleen voor lokaal testen)
+  # ---------------------------------------------------------------------------
   mailcatcher:
     image: sj26/mailcatcher:v0.10.0
     ports:
@@ -215,34 +334,33 @@ services:
       test: "wget --no-verbose --tries=1 --spider 127.0.0.1:1080 || exit 1"
       <<: *healthcheck-defaults
 
-  # Opt-in one-shot installer (does not run on normal "up"). Requires ~/.composer/auth.json for repo.magento.com.
-  magento-install:
-    profiles:
-      - install
-    image: markoshust/magento-php:8.4-fpm-0
-    user: "0:0"
-    working_dir: /var/www/html
-    volumes:
-      - ~/.composer:/var/www/.composer:cached
-      - ~/.ssh/id_rsa:/var/www/.ssh/id_rsa:cached
-      - ~/.ssh/known_hosts:/var/www/.ssh/known_hosts:cached
-      - appdata:/var/www/html
-      - sockdata:/sock
-      - ssldata:/etc/nginx/certs
-      - ./docker/magento-248-p4/install.sh:/scripts/install.sh:ro
+  # ---------------------------------------------------------------------------
+  # phpmyadmin — web-UI om de database te bekijken (niet voor productie)
+  # ---------------------------------------------------------------------------
+  # Verbindt met host "db" (servicenaam) op het interne Docker-netwerk.
+  phpmyadmin:
+    image: phpmyadmin:5-apache
+    restart: unless-stopped
+    ports:
+      - "8081:80"
     environment:
-      <<: *magento_php_env
+      PMA_HOST: db
+      PMA_PORT: "3306"
+      PMA_USER: magento
+      PMA_PASSWORD: magento
+      UPLOAD_LIMIT: 64M
     depends_on:
       db:
         condition: service_healthy
-      redis:
-        condition: service_healthy
-      opensearch:
-        condition: service_healthy
-      rabbitmq:
-        condition: service_healthy
-    command: ["bash", "/scripts/install.sh"]
 
+# -----------------------------------------------------------------------------
+# volumes — benoemde schijven (persistent, tot je `docker compose down -v` doet)
+# -----------------------------------------------------------------------------
+# appdata    Magento-code, pub, var, generated (gedeeld door bootstrap, phpfpm, nginx).
+# dbdata     MariaDB-datadir.
+# rabbitmqdata  RabbitMQ-berichten/metadata.
+# sockdata   UNIX-socket nginx ↔ PHP-FPM.
+# ssldata    TLS-materiaal voor nginx.
 volumes:
   appdata:
   dbdata:
