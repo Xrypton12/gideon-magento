@@ -52,11 +52,11 @@ if [[ -f /scripts/project-composer.json ]]; then
   cp -f /scripts/project-composer.json /var/www/html/composer.json
   echo ">> composer update (installs modules from composer.json; may take several minutes)..."
   composer update --no-interaction --no-progress --with-all-dependencies
-elif [[ -x /scripts/install-third-party.sh ]]; then
+elif [[ -x /scripts/m248/install-third-party.sh ]]; then
   echo ">> Running third-party Composer install (fallback: no project-composer.json mount)..."
-  bash /scripts/install-third-party.sh
-elif [[ -f /scripts/install-third-party.sh ]]; then
-  bash /scripts/install-third-party.sh
+  bash /scripts/m248/install-third-party.sh
+elif [[ -f /scripts/m248/install-third-party.sh ]]; then
+  bash /scripts/m248/install-third-party.sh
 fi
 
 # initappdata may leave a stub nginx.conf; Magento ships nginx.conf.sample. Always use sample for this stack.

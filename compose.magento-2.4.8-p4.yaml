@@ -122,14 +122,14 @@ services:
     restart: "no"
     volumes:
       - appdata:/mnt
-      - ./docker/magento-248-p4/stub-nginx.conf:/stub-nginx.conf:ro
+      - ./docker/magento-248-p4:/stubdir:ro
     command:
       - sh
       - -c
       - |
         if [ -f /mnt/pub/index.php ]; then exit 0; fi
         if [ -f /mnt/nginx.conf ]; then exit 0; fi
-        cp /stub-nginx.conf /mnt/nginx.conf
+        cp /stubdir/stub-nginx.conf /mnt/nginx.conf
         chown 1000:1000 /mnt/nginx.conf 2>/dev/null || true
 
   # ---------------------------------------------------------------------------
@@ -156,9 +156,8 @@ services:
       - sockdata:/sock
       # TLS-certificaten voor HTTPS in nginx.
       - ssldata:/etc/nginx/certs
-      # Installscripts en projectbestanden van deze Git-repo (alleen-lezen in de container).
-      - ./docker/magento-248-p4/install.sh:/scripts/install.sh:ro
-      - ./docker/magento-248-p4/install-third-party.sh:/scripts/install-third-party.sh:ro
+      # Installmap (hele map binden: voorkomt dat een ontbrekend host-bestand als lege directory op /scripts/install.sh eindigt).
+      - ./docker/magento-248-p4:/scripts/m248:ro
       - ./composer.json:/scripts/project-composer.json:ro
       - ./config.php:/scripts/store-config.php:ro
     environment:
@@ -174,7 +173,7 @@ services:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
-    command: ["bash", "/scripts/install.sh"]
+    command: ["bash", "/scripts/m248/install.sh"]
 
   # ---------------------------------------------------------------------------
   # app — nginx (webserver / TLS-terminatie)
@@ -196,7 +195,13 @@ services:
       - appdata:/var/www/html
       - sockdata:/sock
       - ssldata:/etc/nginx/certs
-      - ./docker/magento-248-p4/nginx-default.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./docker/magento-248-p4:/ro-m248:ro
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        cp /ro-m248/nginx-default.conf /etc/nginx/conf.d/default.conf
+        exec /docker-entrypoint.sh nginx -g "daemon off;"
     healthcheck:
       test: "curl --fail 127.0.0.1:8000"
       <<: *healthcheck-defaults
