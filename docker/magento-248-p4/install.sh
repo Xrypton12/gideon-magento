@@ -72,47 +72,53 @@ BASE_URL="${MAGENTO_BASE_URL:?}"
 BASE_URL_SECURE="${MAGENTO_BASE_URL_SECURE:?}"
 
 echo ">> bin/magento setup:install ..."
-# runuser can exit 126 in some Mark Shust PHP images; su works when this script runs as root (compose user: "0:0").
-su app -s /bin/bash -c "cd /var/www/html && php bin/magento setup:install \
-  --db-host=\"${MYSQL_HOST}\" \
-  --db-name=\"${MYSQL_DATABASE}\" \
-  --db-user=\"${MYSQL_USER}\" \
-  --db-password=\"${MYSQL_PASSWORD}\" \
-  --base-url=\"${BASE_URL}\" \
-  --base-url-secure=\"${BASE_URL_SECURE}\" \
-  --backend-frontname=\"${MAGENTO_ADMIN_FRONTNAME}\" \
-  --admin-firstname=\"${MAGENTO_ADMIN_FIRST_NAME}\" \
-  --admin-lastname=\"${MAGENTO_ADMIN_LAST_NAME}\" \
-  --admin-email=\"${MAGENTO_ADMIN_EMAIL}\" \
-  --admin-user=\"${MAGENTO_ADMIN_USER}\" \
-  --admin-password=\"${MAGENTO_ADMIN_PASSWORD}\" \
-  --language=\"${MAGENTO_LOCALE}\" \
-  --currency=\"${MAGENTO_CURRENCY}\" \
-  --timezone=\"${MAGENTO_TIMEZONE}\" \
-  --amqp-host=\"${RABBITMQ_HOST}\" \
-  --amqp-port=\"${RABBITMQ_PORT}\" \
-  --amqp-user=\"${RABBITMQ_DEFAULT_USER}\" \
-  --amqp-password=\"${RABBITMQ_DEFAULT_PASS}\" \
-  --amqp-virtualhost=\"${RABBITMQ_DEFAULT_VHOST}\" \
+# runuser/su often exit 126 in non-interactive Docker (PAM). Drop to uid/gid 1000 (app) without a login shell.
+if ! command -v setpriv >/dev/null 2>&1; then
+  echo "ERROR: setpriv not found; install util-linux or use an image that includes it." >&2
+  exit 1
+fi
+setpriv --reuid=1000 --regid=1000 --init-groups \
+  env HOME=/var/www \
+  php bin/magento setup:install \
+  --db-host="${MYSQL_HOST}" \
+  --db-name="${MYSQL_DATABASE}" \
+  --db-user="${MYSQL_USER}" \
+  --db-password="${MYSQL_PASSWORD}" \
+  --base-url="${BASE_URL}" \
+  --base-url-secure="${BASE_URL_SECURE}" \
+  --backend-frontname="${MAGENTO_ADMIN_FRONTNAME}" \
+  --admin-firstname="${MAGENTO_ADMIN_FIRST_NAME}" \
+  --admin-lastname="${MAGENTO_ADMIN_LAST_NAME}" \
+  --admin-email="${MAGENTO_ADMIN_EMAIL}" \
+  --admin-user="${MAGENTO_ADMIN_USER}" \
+  --admin-password="${MAGENTO_ADMIN_PASSWORD}" \
+  --language="${MAGENTO_LOCALE}" \
+  --currency="${MAGENTO_CURRENCY}" \
+  --timezone="${MAGENTO_TIMEZONE}" \
+  --amqp-host="${RABBITMQ_HOST}" \
+  --amqp-port="${RABBITMQ_PORT}" \
+  --amqp-user="${RABBITMQ_DEFAULT_USER}" \
+  --amqp-password="${RABBITMQ_DEFAULT_PASS}" \
+  --amqp-virtualhost="${RABBITMQ_DEFAULT_VHOST}" \
   --cache-backend=redis \
-  --cache-backend-redis-server=\"${REDIS_CACHE_BACKEND_SERVER}\" \
-  --cache-backend-redis-db=\"${REDIS_CACHE_BACKEND_DB}\" \
+  --cache-backend-redis-server="${REDIS_CACHE_BACKEND_SERVER}" \
+  --cache-backend-redis-db="${REDIS_CACHE_BACKEND_DB}" \
   --page-cache=redis \
-  --page-cache-redis-server=\"${REDIS_PAGE_CACHE_SERVER}\" \
-  --page-cache-redis-db=\"${REDIS_PAGE_CACHE_DB}\" \
+  --page-cache-redis-server="${REDIS_PAGE_CACHE_SERVER}" \
+  --page-cache-redis-db="${REDIS_PAGE_CACHE_DB}" \
   --session-save=redis \
-  --session-save-redis-host=\"${REDIS_SESSION_SAVE_HOST}\" \
+  --session-save-redis-host="${REDIS_SESSION_SAVE_HOST}" \
   --session-save-redis-log-level=4 \
   --session-save-redis-db=2 \
-  --elasticsearch-host=\"${ES_HOST}\" \
-  --elasticsearch-port=\"${ES_PORT}\" \
-  --opensearch-host=\"${OPENSEARCH_HOST}\" \
-  --opensearch-port=\"${OPENSEARCH_PORT}\" \
+  --elasticsearch-host="${ES_HOST}" \
+  --elasticsearch-port="${ES_PORT}" \
+  --opensearch-host="${OPENSEARCH_HOST}" \
+  --opensearch-port="${OPENSEARCH_PORT}" \
   --search-engine=opensearch \
   --use-rewrites=1 \
   --consumers-wait-for-messages=0 \
   --cleanup-database \
-  --no-interaction"
+  --no-interaction
 
 # Optional: apply module enable/disable matrix from repo (same host paths as compose mounts).
 if [[ -f /scripts/store-config.php ]]; then
@@ -120,7 +126,7 @@ if [[ -f /scripts/store-config.php ]]; then
   cp -f /scripts/store-config.php /var/www/html/app/etc/config.php
   chown 1000:1000 /var/www/html/app/etc/config.php
   echo ">> bin/magento setup:upgrade (sync module states) ..."
-  su app -s /bin/bash -c "cd /var/www/html && php bin/magento setup:upgrade --no-interaction"
+  setpriv --reuid=1000 --regid=1000 --init-groups env HOME=/var/www php bin/magento setup:upgrade --no-interaction
 fi
 
 echo ">> Done."
