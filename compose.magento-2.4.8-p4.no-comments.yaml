@@ -1,0 +1,250 @@
+name: magento-248-p4
+
+x-healthcheck-defaults: &healthcheck-defaults
+  interval: 5s
+  timeout: 5s
+  retries: 6
+
+x-healthcheck-slow-start: &healthcheck-slow-start
+  interval: 5s
+  timeout: 5s
+  retries: 6
+  start_period: 5s
+
+x-magento-php-env: &magento_php_env
+  BLACKFIRE_CLIENT_ID: ""
+  BLACKFIRE_CLIENT_TOKEN: ""
+  COMPOSER_DISABLE_XDEBUG_WARN: "1"
+  PHP_CS_FIXER_IGNORE_ENV: "1"
+  PUPPETEER_SKIP_CHROMIUM_DOWNLOAD: "true"
+  MAGENTO_BASE_URL: "http://magento.test:8090/"
+  MAGENTO_BASE_URL_SECURE: "https://magento.test:8080/"
+  MAGENTO_ADMIN_EMAIL: "admin@example.com"
+  MAGENTO_ADMIN_FIRST_NAME: "john"
+  MAGENTO_ADMIN_LAST_NAME: "smith"
+  MAGENTO_ADMIN_USER: "john.smith"
+  MAGENTO_ADMIN_PASSWORD: "password123"
+  MAGENTO_ADMIN_FRONTNAME: "admin"
+  MAGENTO_LOCALE: "en_US"
+  MAGENTO_CURRENCY: "USD"
+  MAGENTO_TIMEZONE: "America/New_York"
+  REDIS_CACHE_BACKEND_SERVER: "redis"
+  REDIS_CACHE_BACKEND_DB: "0"
+  REDIS_PAGE_CACHE_SERVER: "redis"
+  REDIS_PAGE_CACHE_DB: "1"
+  REDIS_SESSION_SAVE_HOST: "redis"
+  MYSQL_HOST: "db"
+  MYSQL_ROOT_PASSWORD: "magento"
+  MYSQL_DATABASE: "magento"
+  MYSQL_USER: "magento"
+  MYSQL_PASSWORD: "magento"
+  MYSQL_INTEGRATION_ROOT_PASSWORD: "magento"
+  MYSQL_INTEGRATION_DATABASE: "magento_integration_tests"
+  MYSQL_INTEGRATION_USER: "magento"
+  MYSQL_INTEGRATION_PASSWORD: "magento"
+  MYSQL_INTEGRATION_HOST: "db"
+  RABBITMQ_HOST: "rabbitmq"
+  RABBITMQ_PORT: "5672"
+  RABBITMQ_MANAGEMENT_PORT: "15672"
+  RABBITMQ_DEFAULT_USER: "magento"
+  RABBITMQ_DEFAULT_PASS: "magento"
+  RABBITMQ_DEFAULT_VHOST: "/"
+  OPENSEARCH_HOST: "opensearch"
+  OPENSEARCH_PORT: "9200"
+  ES_HOST: "opensearch"
+  ES_PORT: "9200"
+
+services:
+  initappdata:
+    image: busybox:1.36
+    restart: "no"
+    volumes:
+      - appdata:/mnt
+      - ./docker/magento-248-p4/stub-nginx.conf:/stub-nginx.conf:ro
+    command:
+      - sh
+      - -c
+      - |
+        if [ -f /mnt/pub/index.php ]; then exit 0; fi
+        if [ -f /mnt/nginx.conf ]; then exit 0; fi
+        cp /stub-nginx.conf /mnt/nginx.conf
+        chown 1000:1000 /mnt/nginx.conf 2>/dev/null || true
+
+  magento-bootstrap:
+    image: markoshust/magento-php:8.4-fpm-0
+    user: "0:0"
+    restart: "no"
+    working_dir: /var/www/html
+    volumes:
+      - ~/.composer:/var/www/.composer:cached
+      - ~/.ssh/id_rsa:/var/www/.ssh/id_rsa:cached
+      - ~/.ssh/known_hosts:/var/www/.ssh/known_hosts:cached
+      - appdata:/var/www/html
+      - sockdata:/sock
+      - ssldata:/etc/nginx/certs
+      - ./docker/magento-248-p4/install.sh:/scripts/install.sh:ro
+      - ./docker/magento-248-p4/install-third-party.sh:/scripts/install-third-party.sh:ro
+      - ./composer.json:/scripts/project-composer.json:ro
+      - ./config.php:/scripts/store-config.php:ro
+    environment:
+      <<: *magento_php_env
+    depends_on:
+      initappdata:
+        condition: service_completed_successfully
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      opensearch:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    command: ["bash", "/scripts/install.sh"]
+
+  app:
+    image: markoshust/magento-nginx:1.24-1
+    ports:
+      - "8090:8000"
+      - "8080:8899"
+      - "8443:8443"
+    volumes:
+      - ~/.composer:/var/www/.composer:cached
+      - ~/.ssh/id_rsa:/var/www/.ssh/id_rsa:cached
+      - ~/.ssh/known_hosts:/var/www/.ssh/known_hosts:cached
+      - appdata:/var/www/html
+      - sockdata:/sock
+      - ssldata:/etc/nginx/certs
+      - ./docker/magento-248-p4/nginx-default.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: "curl --fail 127.0.0.1:8000"
+      <<: *healthcheck-defaults
+    depends_on:
+      initappdata:
+        condition: service_completed_successfully
+      phpfpm:
+        condition: service_started
+
+  phpfpm:
+    image: markoshust/magento-php:8.4-fpm-0
+    volumes: &appvolumes
+      - ~/.composer:/var/www/.composer:cached
+      - ~/.ssh/id_rsa:/var/www/.ssh/id_rsa:cached
+      - ~/.ssh/known_hosts:/var/www/.ssh/known_hosts:cached
+      - appdata:/var/www/html
+      - sockdata:/sock
+      - ssldata:/etc/nginx/certs
+    depends_on:
+      initappdata:
+        condition: service_completed_successfully
+      magento-bootstrap:
+        condition: service_completed_successfully
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      opensearch:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      <<: *magento_php_env
+
+  db:
+    image: mariadb:11.4
+    command:
+      - --max_allowed_packet=64M
+      - --optimizer_use_condition_selectivity=1
+      - "--optimizer_switch=rowid_filter=off"
+      - --log_bin_trust_function_creators=1
+    ports:
+      - "3306:3306"
+    environment:
+      MYSQL_HOST: "db"
+      MYSQL_ROOT_PASSWORD: "magento"
+      MYSQL_DATABASE: "magento"
+      MYSQL_USER: "magento"
+      MYSQL_PASSWORD: "magento"
+      MYSQL_INTEGRATION_ROOT_PASSWORD: "magento"
+      MYSQL_INTEGRATION_DATABASE: "magento_integration_tests"
+      MYSQL_INTEGRATION_USER: "magento"
+      MYSQL_INTEGRATION_PASSWORD: "magento"
+      MYSQL_INTEGRATION_HOST: "db"
+    volumes:
+      - dbdata:/var/lib/mysql
+    healthcheck:
+      test: "mysqladmin ping -h localhost -u root -pmagento || mariadb-admin ping -h localhost -u root -pmagento"
+      <<: *healthcheck-defaults
+
+  redis:
+    image: valkey/valkey:8.1-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: "valkey-cli ping || exit 1"
+      <<: *healthcheck-slow-start
+
+  opensearch:
+    image: opensearchproject/opensearch:3.6.0
+    ports:
+      - "9200:9200"
+      - "9300:9300"
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+      nofile:
+        soft: 65536
+        hard: 65536
+    environment:
+      - DISABLE_SECURITY_PLUGIN=true
+      - discovery.type=single-node
+      - cluster.routing.allocation.disk.threshold_enabled=false
+      - "OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m"
+    healthcheck:
+      test: "curl --silent --fail http://127.0.0.1:9200/_cluster/health?wait_for_status=yellow&timeout=5s >/dev/null || exit 1"
+      <<: *healthcheck-slow-start
+
+  rabbitmq:
+    image: markoshust/magento-rabbitmq:4.1-0
+    ports:
+      - "15672:15672"
+      - "5672:5672"
+    volumes:
+      - rabbitmqdata:/var/lib/rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: "magento"
+      RABBITMQ_DEFAULT_PASS: "magento"
+      RABBITMQ_DEFAULT_VHOST: "/"
+    healthcheck:
+      test: "rabbitmq-diagnostics -q ping"
+      <<: *healthcheck-slow-start
+
+  mailcatcher:
+    image: sj26/mailcatcher:v0.10.0
+    ports:
+      - "1080:1080"
+    healthcheck:
+      test: "wget --no-verbose --tries=1 --spider 127.0.0.1:1080 || exit 1"
+      <<: *healthcheck-defaults
+
+  phpmyadmin:
+    image: phpmyadmin:5-apache
+    restart: unless-stopped
+    ports:
+      - "8081:80"
+    environment:
+      PMA_HOST: db
+      PMA_PORT: "3306"
+      PMA_USER: magento
+      PMA_PASSWORD: magento
+      UPLOAD_LIMIT: 64M
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  appdata:
+  dbdata:
+  rabbitmqdata:
+  sockdata:
+  ssldata:

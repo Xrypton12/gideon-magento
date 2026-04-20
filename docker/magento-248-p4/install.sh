@@ -13,9 +13,17 @@ export COMPOSER_ALLOW_SUPERUSER="${COMPOSER_ALLOW_SUPERUSER:-1}"
 export COMPOSER_MEMORY_LIMIT=-1
 composer self-update --2.9.4 2>/dev/null || composer self-update --2.9.3 2>/dev/null || true
 
+mkdir -p /var/www/.composer
+if [[ ! -f /var/www/.composer/auth.json ]] && [[ -n "${COMPOSER_AUTH_B64:-}" ]]; then
+  if ! printf '%s' "${COMPOSER_AUTH_B64}" | base64 -d > /var/www/.composer/auth.json 2>/dev/null; then
+    echo "ERROR: COMPOSER_AUTH_B64 is set but base64 decode failed." >&2
+    exit 1
+  fi
+fi
+
 if [[ ! -f pub/index.php ]]; then
   if [[ ! -f /var/www/.composer/auth.json ]]; then
-    echo "ERROR: repo.magento.com auth missing. Mount keys at ~/.composer/auth.json (container: /var/www/.composer/auth.json)." >&2
+    echo "ERROR: Composer auth missing. Mount auth.json at /var/www/.composer/auth.json or set COMPOSER_AUTH_B64 (base64 of auth.json)." >&2
     exit 1
   fi
 
