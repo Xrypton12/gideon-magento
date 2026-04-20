@@ -7,3 +7,5 @@ src/
 !.env.example
 # Composer HTTP-basic / OAuth (use %USERPROFILE%\.composer\auth.json — Docker mounts that path).
 auth.json
+.deploy-gh-clone.url
+.deploy-composer-auth.b64

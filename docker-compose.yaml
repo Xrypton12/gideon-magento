@@ -1,8 +1,7 @@
 # Hostinger VPS / CI: GitHub deploy expects this filename at repo root.
 # Local dev can keep using compose.magento-2.4.8-p4.no-comments.yaml with host bind mounts.
 # Composer auth on VPS: set COMPOSER_AUTH_B64 (base64 of auth.json) in the deploy environment.
-
-name: magento-248-p4
+# Omit top-level `name:` so the Docker Compose project name matches the Hostinger folder (e.g. magento).
 
 x-healthcheck-defaults: &healthcheck-defaults
   interval: 5s
