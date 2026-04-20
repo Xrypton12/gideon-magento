@@ -72,14 +72,8 @@ BASE_URL="${MAGENTO_BASE_URL:?}"
 BASE_URL_SECURE="${MAGENTO_BASE_URL_SECURE:?}"
 
 echo ">> bin/magento setup:install ..."
-# runuser/su often exit 126 in non-interactive Docker (PAM). Drop to uid/gid 1000 (app) without a login shell.
-if ! command -v setpriv >/dev/null 2>&1; then
-  echo "ERROR: setpriv not found; install util-linux or use an image that includes it." >&2
-  exit 1
-fi
-setpriv --reuid=1000 --regid=1000 --init-groups \
-  env HOME=/var/www \
-  php bin/magento setup:install \
+# Bootstrap runs as root (compose user: "0:0"). Run CLI as root here; file modes are fixed by chown above.
+php bin/magento setup:install \
   --db-host="${MYSQL_HOST}" \
   --db-name="${MYSQL_DATABASE}" \
   --db-user="${MYSQL_USER}" \
@@ -126,7 +120,7 @@ if [[ -f /scripts/store-config.php ]]; then
   cp -f /scripts/store-config.php /var/www/html/app/etc/config.php
   chown 1000:1000 /var/www/html/app/etc/config.php
   echo ">> bin/magento setup:upgrade (sync module states) ..."
-  setpriv --reuid=1000 --regid=1000 --init-groups env HOME=/var/www php bin/magento setup:upgrade --no-interaction
+  php bin/magento setup:upgrade --no-interaction
 fi
 
 echo ">> Done."
