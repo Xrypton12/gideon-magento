@@ -1,5 +1,7 @@
 # Hostinger VPS / CI: GitHub deploy expects this filename at repo root.
-# Local dev can keep using compose.magento-2.4.8-p4.no-comments.yaml with host bind mounts.
+# Hostinger often leaves only this file under /docker/magento — bootstrap/app/init fetch scripts from
+# MAGENTO_STACK_FILES_BASE (raw GitHub) instead of bind-mounting ./docker/... (see init/bootstrap/app).
+# Local full-repo dev: use compose.magento-2.4.8-p4.no-comments.yaml, or override MAGENTO_STACK_FILES_BASE.
 # Composer auth on VPS: set COMPOSER_AUTH_B64 (base64 of auth.json) in the deploy environment.
 # Omit top-level `name:` so the Docker Compose project name matches the Hostinger folder (e.g. magento).
 
@@ -21,6 +23,8 @@ x-magento-php-env: &magento_php_env
   PHP_CS_FIXER_IGNORE_ENV: "1"
   PUPPETEER_SKIP_CHROMIUM_DOWNLOAD: "true"
   COMPOSER_AUTH_B64: ${COMPOSER_AUTH_B64:-}
+  # Raw tree root (no trailing slash). Bootstrap/nginx fetch files when the host project dir has no git checkout.
+  MAGENTO_STACK_FILES_BASE: ${MAGENTO_STACK_FILES_BASE:-https://raw.githubusercontent.com/Xrypton12/gideon-magento/main}
   MAGENTO_BASE_URL: "http://srv1604221.hstgr.cloud:8090/"
   MAGENTO_BASE_URL_SECURE: "https://srv1604221.hstgr.cloud:8443/"
   MAGENTO_ADMIN_EMAIL: "admin@example.com"
@@ -62,24 +66,22 @@ services:
   initappdata:
     image: busybox:1.36
     restart: "no"
+    environment:
+      MAGENTO_STACK_FILES_BASE: ${MAGENTO_STACK_FILES_BASE:-https://raw.githubusercontent.com/Xrypton12/gideon-magento/main}
     volumes:
       - appdata:/mnt
-      # Bind the folder (not a single file) so a missing host path cannot create stub-nginx.conf as a directory.
-      - ./docker/magento-248-p4:/stubdir:ro
     command:
       - sh
       - -c
       - |
         if [ -f /mnt/pub/index.php ]; then exit 0; fi
         if [ -f /mnt/nginx.conf ]; then exit 0; fi
-        cp /stubdir/stub-nginx.conf /mnt/nginx.conf
+        wget -qO /mnt/nginx.conf "$${MAGENTO_STACK_FILES_BASE}/docker/magento-248-p4/stub-nginx.conf" || exit 1
         chown 1000:1000 /mnt/nginx.conf 2>/dev/null || true
 
   magento-bootstrap:
     image: markoshust/magento-php:8.4-fpm-0
     user: "0:0"
-    # Avoid docker-php-entrypoint for this one-shot shell job (it can yield exit 126 with bash + script).
-    entrypoint: ["/bin/bash"]
     restart: "no"
     working_dir: /var/www/html
     volumes:
@@ -87,10 +89,6 @@ services:
       - appdata:/var/www/html
       - sockdata:/sock
       - ssldata:/etc/nginx/certs
-      # Bind the folder so a missing host install.sh cannot become a directory at /scripts/install.sh.
-      - ./docker/magento-248-p4:/scripts/m248:ro
-      - ./composer.json:/scripts/project-composer.json:ro
-      - ./config.php:/scripts/store-config.php:ro
     environment:
       <<: *magento_php_env
     depends_on:
@@ -104,7 +102,17 @@ services:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
-    command: ["/scripts/m248/install.sh"]
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        set -euo pipefail
+        mkdir -p /scripts/m248
+        curl -fsSL "$${MAGENTO_STACK_FILES_BASE}/docker/magento-248-p4/install.sh" -o /scripts/m248/install.sh
+        curl -fsSL "$${MAGENTO_STACK_FILES_BASE}/docker/magento-248-p4/install-third-party.sh" -o /scripts/m248/install-third-party.sh
+        chmod +x /scripts/m248/install.sh /scripts/m248/install-third-party.sh
+        curl -fsSL "$${MAGENTO_STACK_FILES_BASE}/composer.json" -o /scripts/project-composer.json
+        curl -fsSL "$${MAGENTO_STACK_FILES_BASE}/config.php" -o /scripts/store-config.php
+        exec bash /scripts/m248/install.sh
 
   app:
     image: markoshust/magento-nginx:1.24-1
@@ -112,18 +120,18 @@ services:
       - "8090:8000"
       - "8080:8899"
       - "8443:8443"
+    environment:
+      MAGENTO_STACK_FILES_BASE: ${MAGENTO_STACK_FILES_BASE:-https://raw.githubusercontent.com/Xrypton12/gideon-magento/main}
     volumes:
       - composer_home:/var/www/.composer
       - appdata:/var/www/html
       - sockdata:/sock
       - ssldata:/etc/nginx/certs
-      # Folder bind avoids a missing host file becoming default.conf as a directory.
-      - ./docker/magento-248-p4:/ro-m248:ro
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
         set -eu
-        cp /ro-m248/nginx-default.conf /etc/nginx/conf.d/default.conf
+        curl -fsSL -o /etc/nginx/conf.d/default.conf "$${MAGENTO_STACK_FILES_BASE}/docker/magento-248-p4/nginx-default.conf"
         exec /docker-entrypoint.sh nginx -g "daemon off;"
     healthcheck:
       test: "curl --fail 127.0.0.1:8000"
