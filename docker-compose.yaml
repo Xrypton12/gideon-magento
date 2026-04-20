@@ -77,6 +77,8 @@ services:
   magento-bootstrap:
     image: markoshust/magento-php:8.4-fpm-0
     user: "0:0"
+    # Avoid docker-php-entrypoint for this one-shot shell job (it can yield exit 126 with bash + script).
+    entrypoint: ["/bin/bash"]
     restart: "no"
     working_dir: /var/www/html
     volumes:
@@ -101,7 +103,7 @@ services:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
-    command: ["bash", "/scripts/install.sh"]
+    command: ["/scripts/install.sh"]
 
   app:
     image: markoshust/magento-nginx:1.24-1
